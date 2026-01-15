@@ -17,6 +17,10 @@
 
       <button class="btn" :disabled="busy" @click="resetAll">Reset</button>
 
+      <span v-if="store.rows?.length" class="status-ok">
+        ✅ DesignODB geladen ({{ store.rows.length }} parts)
+      </span>
+
       <span v-if="error" class="error">{{ error }}</span>
     </div>
 
@@ -39,32 +43,81 @@
 
       <div class="body-scroll">
         <div
-            v-for="(r, i) in rows"
-            :key="r.key || i"
+            v-for="r in rows"
+            :key="r.key"
             class="row"
-            :class="r.key === currentRowKey ? 'parts-row-selected' : ''"
-            role="row"
+            :class="{ 'parts-row-selected': store.selectedDbPart?.key === r.key }"
+            @mousedown.capture="selectRow(r)"
         >
-          <div class="cell"><input v-model="r.partName" /></div>
-          <div class="cell"><input v-model="r.odoo" /></div>
-          <div class="cell cell--xs"><input v-model="r.alt" /></div>
-          <div class="cell cell--xs"><input v-model="r.pins" /></div>
-          <div class="cell cell--xs"><input v-model="r.stock" /></div>
-          <div class="cell cell--xs"><input v-model="r.type" /></div>
-          <div class="cell"><input v-model="r.mounting" /></div>
-          <div class="cell cell--xl"><input v-model="r.description" /></div>
+          <!-- Part name -->
+          <div class="cell">
+            <input :value="r.partName ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <!-- ✅ ODOO dropdown (multi linked per GenericID) -->
+          <div class="cell">
+            <select
+                :disabled="!gidOfRow(r)"
+                :value="store.getSelectedOdooId(gidOfRow(r)) ?? ''"
+                @change="e => onOdooChange(r, e.target.value)"
+            >
+              <option disabled value="">
+                -- Selecteer ODOO part --
+              </option>
+
+              <option
+                  v-for="opt in optionsForRow(r)"
+                  :key="String(opt.id)"
+                  :value="opt.id"
+              >
+                {{ opt.name || opt.id }}
+              </option>
+            </select>
+
+            <div v-if="!gidOfRow(r)" class="hint">
+              (geen GenericID → kan niet koppelen)
+            </div>
+          </div>
+
+
+          <!-- READONLY velden -->
+          <div class="cell cell--xs">
+            <input :value="r.alt ?? ''" readonly tabindex="-1" />
+          </div>
 
           <div class="cell cell--xs">
-            <button class="btn" @click="openPreview(r)">
+            <input :value="r.pins ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <div class="cell cell--xs">
+            <input :value="r.stock ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <div class="cell cell--xs">
+            <input :value="r.type ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <div class="cell">
+            <input :value="r.mounting ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <div class="cell cell--xl">
+            <input :value="r.description ?? ''" readonly tabindex="-1" />
+          </div>
+
+          <!-- Qty knop -->
+          <div class="cell cell--xs">
+            <button class="btn" @click.stop="openPreview(r)">
               {{ r.qty || "" }}
             </button>
           </div>
 
+          <!-- Checkboxes -->
           <div class="cell cell--xs">
             <input
                 type="checkbox"
                 :checked="!!r.nop"
-                :indeterminate="indeterm(r.key).nop"
+                :indeterminate.prop="indeterm(r.key)?.nop ?? false"
                 @change="parentToggle(r, 'nop', $event.target.checked)"
             />
           </div>
@@ -73,7 +126,7 @@
             <input
                 type="checkbox"
                 :checked="!!r.hand"
-                :indeterminate="indeterm(r.key).hand"
+                :indeterminate.prop="indeterm(r.key)?.hand ?? false"
                 @change="parentToggle(r, 'hand', $event.target.checked)"
             />
           </div>
@@ -82,7 +135,7 @@
             <input
                 type="checkbox"
                 :checked="!!r.skip"
-                :indeterminate="indeterm(r.key).skip"
+                :indeterminate.prop="indeterm(r.key)?.skip ?? false"
                 @change="parentToggle(r, 'skip', $event.target.checked)"
             />
           </div>
@@ -189,12 +242,8 @@
     </div>
   </div>
 
-  <!-- DETAIL TABLE -->
-  <section
-      v-if="detailRows.length"
-      class="card"
-      style="margin-top:16px"
-  >
+  <!-- DETAIL TABLE (ongewijzigd, zoals jij wil) -->
+  <section v-if="detailRows.length" class="card" style="margin-top:16px">
     <h3 class="card__title">RefDes — {{ currentRowTitle }}</h3>
 
     <div class="table">
@@ -207,33 +256,17 @@
       </div>
 
       <div class="body-scroll">
-        <div
-            v-for="(er, i) in detailRows"
-            :key="er.refdes + '_' + i"
-            class="row"
-        >
+        <div v-for="(er, i) in detailRows" :key="er.refdes + '_' + i" class="row">
           <div class="cell"><input v-model="er.refdes" /></div>
           <div class="cell cell--sm"><input v-model="er.side" /></div>
           <div class="cell cell--xs">
-            <input
-                type="checkbox"
-                v-model="er.nop"
-                @change="childToggle('nop')"
-            />
+            <input type="checkbox" v-model="er.nop" @change="childToggle('nop')" />
           </div>
           <div class="cell cell--xs">
-            <input
-                type="checkbox"
-                v-model="er.hand"
-                @change="childToggle('hand')"
-            />
+            <input type="checkbox" v-model="er.hand" @change="childToggle('hand')" />
           </div>
           <div class="cell cell--xs">
-            <input
-                type="checkbox"
-                v-model="er.skip"
-                @change="childToggle('skip')"
-            />
+            <input type="checkbox" v-model="er.skip" @change="childToggle('skip')" />
           </div>
         </div>
       </div>
@@ -243,244 +276,227 @@
 
 
 <script setup>
-import { ref, reactive, computed, nextTick } from "vue";
+/* =========================
+   Imports + Store
+========================= */
+import { ref, reactive, computed, watch } from "vue";
+import { fetchPreferredNavPartsFor, savePreferredNavPart } from "@/services/koppelDbApi";
+
 import { usePartsStore } from "@/stores/partsStore";
 
-const partsStore = usePartsStore();
+const store = usePartsStore();
 
-/* --------------------------- API ENDPOINTS --------------------------- */
+/* =========================
+   API endpoints
+========================= */
 const API = "http://localhost:8155";
 const URL_CHOICES = API + "/api/v1/odb/choices";
 const URL_ROWS_MULTI = API + "/api/v1/odb/rows/multi";
 const URL_REFS = API + "/api/v1/odb/refs";
 
-/* --------------------------- FILE HANDLING --------------------------- */
+/* =========================
+   File handling
+========================= */
 const fileEl = ref(null);
 
-/* FILE is nu via Pinia persistent */
 const file = computed({
-  get: () => partsStore.file,
-  set: (v) => partsStore.setFile(v),
+  get: () => store.file,
+  set: (v) => store.setFile(v),
 });
 
-/* --------------------------- LAYER DATA ------------------------------ */
+/* =========================
+   Layer data
+========================= */
 const top = ref([]);
 const bottom = ref([]);
 const other = ref([]);
-
 const showLayerModal = ref(false);
 
-/* LAYERS zijn persistent */
 const pickedLayers = computed({
-  get: () => partsStore.pickedLayers,
-  set: (val) => partsStore.setPickedLayers(val),
+  get: () => store.pickedLayers,
+  set: (val) => store.setPickedLayers(val),
 });
 
-/* --------------------------- PARTS ROWS ------------------------------ */
-/* rows worden volledig door Pinia beheerd */
+/* =========================
+   Parts rows + pdf
+========================= */
 const rows = computed({
-  get: () => partsStore.rows,
-  set: (val) => partsStore.setRows(val),
+  get: () => store.rows || [],
+  set: (val) => store.setRows(val || []),
 });
 
-/* pdfUrl persistent */
 const pdfUrl = computed({
-  get: () => partsStore.pdfUrl,
-  set: (val) => partsStore.setPdfUrl(val),
+  get: () => store.pdfUrl,
+  set: (val) => store.setPdfUrl(val),
 });
 
 const error = ref("");
 
-/* LOADING STATES */
+/* Loading states */
 const loadingChoices = ref(false);
 const loadingRows = ref(false);
 const busy = computed(() => loadingChoices.value || loadingRows.value);
 
-/* --------------------------- REFDes PREVIEW -------------------------- */
+/* =========================
+   GenericID helpers
+   backend: hash = GenericID
+========================= */
+function gidOfRow(r) {
+  const raw = r?.genericId ?? r?.hash ?? r?.GenericID ?? r?.generic_id ?? null;
+  const s = raw == null ? "" : String(raw).trim();
+  return s.length ? s : null;
+}
+
+/* =========================
+   Odoo normalize helpers
+   Wij willen:
+   - id = default_code (NAVNumber / interne referentie)
+   - name = productnaam
+   - description = extra omschrijving
+   - price = list_price / lst_price
+   - stock = qty_available
+========================= */
+function normalizeOdooOpt(p) {
+  if (!p) return null;
+
+  const id = String(
+      p.default_code ?? p.navNumber ?? p.code ?? p.id ?? p.NAVNumber ?? ""
+  ).trim();
+  if (!id) return null;
+
+  const rawName = String(p.name ?? p.NAVName ?? "").trim();
+
+  // ✅ voorkom "1640 - 1640"
+  const displayName =
+      rawName && rawName !== id ? `${id} - ${rawName}` : id;
+
+  const description = String(
+      p.x_studio_extra_omschrijving ??
+      p.extra_description ??
+      p.description ??
+      p.NAVDescription ??
+      ""
+  ).trim();
+
+  const price = p.list_price ?? p.lst_price ?? p.price ?? p.Price ?? null;
+  const stock = p.qty_available ?? p.stock ?? p.Stock ?? null;
+
+  return {
+    id,
+    code: id,
+    name: displayName,     // ✅ nummer - naam (of alleen nummer)
+    description,
+    price,
+    stock,
+  };
+}
+
+
+
+/* =========================
+   Odoo dropdown options (per row!)
+   -> uit store per GenericID
+========================= */
+function optionsForRow(r) {
+  const gid = gidOfRow(r);
+  if (!gid) return [];
+
+  // ✅ dit moet een lijst zijn (meerdere gelinkte)
+  const listRaw = store.getLinkedOdooForGenericId?.(gid) || [];
+  const list = listRaw.map(normalizeOdooOpt).filter(Boolean);
+
+  // ✅ selected id altijd bovenaan zichtbaar
+  const selectedId = store.getSelectedOdooId?.(gid);
+  if (selectedId && !list.some((x) => String(x.id) === String(selectedId))) {
+    list.unshift({ id: String(selectedId), name: String(selectedId) });
+  }
+
+  return list;
+}
+
+/* =========================
+   Dropdown change
+   (alleen selectie aanpassen + opslaan)
+========================= */
+async function onOdooChange(row, selectedNavNumber) {
+  const gid = gidOfRow(row);
+  if (!gid || !selectedNavNumber) return;
+
+  const selectedId = String(selectedNavNumber);
+
+  // ✅ zet geselecteerde id voor deze row
+  store.setSelectedOdooId?.(gid, selectedId);
+
+  // ✅ haal de gekozen option op en schrijf stock naar de rij
+  const opts = optionsForRow(row);
+  const picked = opts.find(o => String(o.id) === selectedId);
+
+  // Stock tonen in Parts Table
+  row.stock = picked?.stock ?? "";
+
+  // (optioneel) ook description bijwerken als je dat wilt
+  // alleen overschrijven als picked iets heeft
+  if (picked?.description) {
+    row.description = picked.description;
+  }
+
+  // (optioneel) prijs ergens opslaan als je een veld hebt
+  // row.price = picked?.price ?? row.price ?? "";
+
+  // ✅ ook opslaan in DB (dit maakt een nieuwe rij in PreferredNAVPart)
+  try {
+    await savePreferredNavPart({
+      genericId: gid,
+      navNumber: selectedId,
+      changedBy: "erwin",
+    });
+  } catch (e) {
+    error.value = e?.message || String(e);
+  }
+}
+
+
+/* =========================
+   Row select
+========================= */
+function selectRow(row) {
+  if (!row) return;
+  store.setSelectedDbPart(row);
+}
+
+/* =========================
+   Preview refs
+========================= */
 const showPreviewModal = ref(false);
 const previewLoading = ref(false);
 const previewRefs = ref([]);
 const previewRow = ref(null);
 const previewTitle = ref("");
 
-const detailRows = ref([]);
-const currentRowKey = ref("");
-const currentRowTitle = ref("");
+const formattedRefs = computed(() => (previewRefs.value || []).join(", "));
 
-/* --------------------------- INDETERMINATE CHECKBOXES --------------- */
-const inds = reactive({});
-function indeterm(key) {
-  if (!key) key = "_nokey";
-  return inds[key] || (inds[key] = { nop: false, hand: false, skip: false });
-}
-
-/* --------------------------- FILE PICK ------------------------------- */
-function pickFile(e) {
-  const f = e.target.files?.[0] || null;
-  file.value = f;
-  partsStore.setFile(f);
-
-  // Reset all visual states, but NOT Pinia data
-  rows.value = [];
-  pdfUrl.value = "";
-  pickedLayers.value = [];
-  detailRows.value = [];
-  currentRowKey.value = "";
-  currentRowTitle.value = "";
-}
-
-/* --------------------------- RESET ALL ------------------------------- */
-function resetAll() {
-  partsStore.resetAll(); // alles in store wissen
-
-  if (fileEl.value) fileEl.value.value = "";
-
-  top.value = [];
-  bottom.value = [];
-  other.value = [];
-  detailRows.value = [];
-  currentRowKey.value = "";
-  currentRowTitle.value = "";
-
-  showLayerModal.value = false;
-  showPreviewModal.value = false;
-  error.value = "";
-}
-
-/* --------------------------- LAYER MODAL ----------------------------- */
-function normalizeLayerName(x) {
-  if (!x) return "";
-  const i = x.indexOf("/");
-  return i === -1 ? x : x.substring(0, i);
-}
-
-function openLayerDialog() {
-  if (!file.value || busy.value) return;
-  loadChoices();
-}
-
-function closeLayer() {
-  showLayerModal.value = false;
-}
-
-async function loadChoices() {
-  loadingChoices.value = true;
-
-  const fd = new FormData();
-  fd.append("file", file.value);
-
-  try {
-    const res = await fetch(URL_CHOICES, { method: "POST", body: fd });
-    const data = await res.json();
-
-    top.value = data.top || [];
-    bottom.value = data.bottom || [];
-    other.value = data.other || [];
-
-    pickedLayers.value = [];
-    showLayerModal.value = true;
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    loadingChoices.value = false;
-  }
-}
-
-function isPicked(item) {
-  const folder = normalizeLayerName(item.name);
-  return pickedLayers.value.some((p) => p.folder === folder);
-}
-
-function toggleLayer(item) {
-  const folder = normalizeLayerName(item.name);
-  const idx = pickedLayers.value.findIndex((p) => p.folder === folder);
-
-  if (idx >= 0) pickedLayers.value.splice(idx, 1);
-  else pickedLayers.value.push({ name: item.name, folder });
-}
-
-/* --------------------------- CONFIRM LAYERS -------------------------- */
-async function confirmLayers() {
-  loadingRows.value = true;
-
-  const fd = new FormData();
-  fd.append("file", file.value);
-
-  // Stuur ALLE gekozen folders mee
-  pickedLayers.value.forEach(l => {
-    fd.append("layers", l.folder);
-  });
-
-  try {
-    const res = await fetch(URL_ROWS_MULTI, { method: "POST", body: fd });
-    const data = await res.json();
-
-    // --- ROWS LADEN ---
-    const raw = data.rows || [];
-
-    // Maak rows uniek en geef elke row een LAYER
-    const mapped = raw.map((r, i) => ({
-      ...r,
-      key: r.key || `${r.partName || "row"}_${i}`,
-      layer: r.layer || (pickedLayers.value[0]?.folder ?? null)   // 🔥 BELANGRIJK
-    }));
-
-    // STOP ZE IN PINIA, NIET IN EEN LOKALE REF
-    partsStore.setRows(mapped);  // 🔥 DIT WAS JOUW FOUT
-
-    // PDF opslaan indien aanwezig
-    if (data.pdf?.dataUrl) {
-      partsStore.setPdf(data.pdf.dataUrl);
-    }
-
-    showLayerModal.value = false;
-
-  } catch (e) {
-    console.error("Fout:", e);
-    error.value = e.message;
-  } finally {
-    loadingRows.value = false;
-  }
-}
-
-
-
-/* --------------------------- REFDes PREVIEW ------------------------- */
 async function openPreview(r) {
   if (!file.value || !r) return;
 
-  // Bewaar geselecteerde row
   previewRow.value = r;
   previewTitle.value = r.partName || "";
-
   showPreviewModal.value = true;
   previewLoading.value = true;
+  previewRefs.value = [];
 
   const fd = new FormData();
   fd.append("file", file.value);
 
-  // 🔥 BELANGRIJK: layer is nu altijd aanwezig dankzij confirmLayers()
-  if (r.layer) {
-    fd.append("layer", r.layer);
-  } else {
-    console.warn("Geen layer gevonden voor rij:", r);
-  }
+  if (r.layer) fd.append("layer", r.layer);
+  if (r.partName) fd.append("part", r.partName);
 
-  // Part name
-  if (r.partName) {
-    fd.append("part", r.partName);
-  }
-
-  // Unieke key
-  if (r.key) {
-    fd.append("key", r.key);
-  }
+  const gid = gidOfRow(r);
+  if (gid) fd.append("genericId", gid);
 
   try {
     const res = await fetch(URL_REFS, { method: "POST", body: fd });
     const data = await res.json();
 
-    // Backend kan 'refs', 'refdes', 'list', 'items' teruggeven
     const list =
         data.refs ??
         data.refdes ??
@@ -490,90 +506,423 @@ async function openPreview(r) {
         [];
 
     previewRefs.value = Array.isArray(list) ? list : [];
-
   } catch (e) {
-    console.error("Fout bij ophalen refdes:", e);
-    error.value = e.message;
+    error.value = e?.message || String(e);
     previewRefs.value = [];
-
   } finally {
     previewLoading.value = false;
   }
 }
 
-
 function closePreview() {
   showPreviewModal.value = false;
 }
 
-const formattedRefs = computed(() => previewRefs.value.join(", "));
+const detailRows = ref([]);
+const currentRowKey = ref("");
+const currentRowTitle = ref("");
 
 function applyPreview() {
-  const r = previewRow.value;
-  if (!r) return;
-
-  r.qty = previewRefs.value.length.toString();
-
-  currentRowKey.value = r.key;
-  currentRowTitle.value = r.partName || "";
-
-  detailRows.value = previewRefs.value.map((ref) => ({
-    refdes: ref,
-    side: r.mounting || "",
-    nop: !!r.nop,
-    hand: !!r.hand,
-    skip: !!r.skip,
+  detailRows.value = (previewRefs.value || []).map((x) => ({
+    refdes: String(x),
+    side: "",
+    nop: false,
+    hand: false,
+    skip: false,
   }));
+  currentRowTitle.value = previewTitle.value || "";
+  closePreview();
+}
 
-  const ind = indeterm(currentRowKey.value);
-  ind.nop = false;
-  ind.hand = false;
-  ind.skip = false;
+/* =========================
+   Indeterminate checkboxes
+========================= */
+const inds = reactive({});
+function indeterm(key) {
+  const k = key || "_nokey";
+  return inds[k] || (inds[k] = { nop: false, hand: false, skip: false });
+}
 
+/* =========================
+   File pick + reset
+========================= */
+function pickFile(e) {
+  const f = e.target.files?.[0] ?? null;
+  file.value = f;
+
+  rows.value = [];
+  pdfUrl.value = "";
+  pickedLayers.value = [];
+
+  top.value = [];
+  bottom.value = [];
+  other.value = [];
+
+  showLayerModal.value = false;
   showPreviewModal.value = false;
 
-  nextTick(() => {
-    const el = document.querySelector(".parts-row-selected");
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
+  detailRows.value = [];
+  currentRowKey.value = "";
+  currentRowTitle.value = "";
+
+  error.value = "";
 }
 
-/* --------------------------- CHECKBOX SYNC --------------------------- */
-function parentToggle(r, col, checked) {
-  r[col] = checked;
+function resetAll() {
+  store.resetAll?.();
 
-  if (currentRowKey.value === r.key) {
-    detailRows.value.forEach((d) => (d[col] = checked));
+  if (fileEl.value) fileEl.value.value = "";
+
+  top.value = [];
+  bottom.value = [];
+  other.value = [];
+
+  showLayerModal.value = false;
+  showPreviewModal.value = false;
+
+  previewRefs.value = [];
+  previewRow.value = null;
+  previewTitle.value = "";
+
+  detailRows.value = [];
+  currentRowKey.value = "";
+  currentRowTitle.value = "";
+
+  error.value = "";
+}
+
+/* =========================
+   Layer modal helpers
+========================= */
+function normalizeLayerName(x) {
+  if (!x) return "";
+  const i = x.indexOf("/");
+  return i === -1 ? x : x.substring(0, i);
+}
+
+function openLayerDialog() {
+  if (busy.value) return;
+
+  const f = fileEl.value?.files?.[0] || store.file;
+  if (!f) {
+    alert("Kies eerst een bestand");
+    return;
   }
 
-  indeterm(r.key)[col] = false;
+  store.setFile(f);
+  loadChoices();
 }
 
-function childToggle(col) {
-  const parent = rows.value.find((x) => x.key === currentRowKey.value);
-  if (!parent) return;
+function closeLayer() {
+  showLayerModal.value = false;
+}
 
-  const values = detailRows.value.map((d) => !!d[col]);
-  const allChecked = values.every((v) => v);
-  const allUnchecked = values.every((v) => !v);
+async function loadChoices() {
+  loadingChoices.value = true;
+  error.value = "";
 
-  if (allChecked) {
-    parent[col] = true;
-    indeterm(parent.key)[col] = false;
-  } else if (allUnchecked) {
-    parent[col] = false;
-    indeterm(parent.key)[col] = false;
-  } else {
-    parent[col] = false;
-    indeterm(parent.key)[col] = true;
+  try {
+    const fd = new FormData();
+    fd.append("file", store.file);
+
+    const res = await fetch(URL_CHOICES, { method: "POST", body: fd });
+    const data = await res.json();
+
+    top.value = data.top || [];
+    bottom.value = data.bottom || [];
+    other.value = data.other || [];
+
+    showLayerModal.value = true;
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    loadingChoices.value = false;
   }
 }
+
+function isPicked(item) {
+  const folder = normalizeLayerName(item?.name);
+  return pickedLayers.value.some((p) => p.folder === folder);
+}
+
+function toggleLayer(item) {
+  const folder = normalizeLayerName(item?.name);
+  if (!folder) return;
+
+  const idx = pickedLayers.value.findIndex((p) => p.folder === folder);
+  if (idx >= 0) pickedLayers.value.splice(idx, 1);
+  else pickedLayers.value.push({ name: item.name, folder });
+}
+
+/* =========================================================
+   Helpers: preferred links -> navNumbers per GenericID
+   + Odoo lookup (cache) zodat je "nummer - naam" terugziet
+   ========================================================= */
+
+const odooCache = new Map(); // navNumber -> odooItem (genormaliseerd)
+
+/** haalt Odoo details op voor 1 navNumber en cached het */
+async function fetchOdooDetailsByNav(navNumber) {
+  const nav = String(navNumber ?? "").trim();
+  if (!nav) return null;
+
+  if (odooCache.has(nav)) return odooCache.get(nav);
+
+  try {
+    const res = await fetch(`${API}/api/v1/odoo/search?q=${encodeURIComponent(nav)}`);
+    const list = await res.json();
+
+    // zoek exact match op default_code/ code / id
+    const found = Array.isArray(list)
+        ? list.find(x => String(x?.default_code ?? x?.code ?? x?.id ?? "").trim() === nav)
+        : null;
+
+    // fallback: neem eerste resultaat als er maar 1 is
+    const item = found ?? (Array.isArray(list) && list.length ? list[0] : null);
+
+    // normalize zoals jouw store verwacht
+    const normalized = item
+        ? {
+          default_code: String(item.default_code ?? item.code ?? item.id ?? nav).trim(),
+          name: item.name ?? nav,
+          x_studio_extra_omschrijving: item.x_studio_extra_omschrijving ?? item.description ?? "",
+          lst_price: item.lst_price ?? item.list_price ?? item.price ?? null,
+          qty_available: item.qty_available ?? item.stock ?? null,
+        }
+        : { default_code: nav, name: nav };
+
+    odooCache.set(nav, normalized);
+    return normalized;
+  } catch (e) {
+    // bij error: toon tenminste het nummer
+    const fallback = { default_code: nav, name: nav };
+    odooCache.set(nav, fallback);
+    return fallback;
+  }
+}
+
+/** preferred kan zijn:
+ *  - { [gid]: "1640" }
+ *  - { [gid]: ["1640","21640"] }
+ *  - array records: [{genericId, navNumber}, ...]
+ */
+function extractNavsForGid(preferred, gid) {
+  const key = String(gid ?? "").trim();
+  if (!key || !preferred) return [];
+
+  // object map
+  if (!Array.isArray(preferred) && typeof preferred === "object") {
+    const v = preferred[key];
+    if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean);
+    if (typeof v === "string" || typeof v === "number") return [String(v).trim()].filter(Boolean);
+    return [];
+  }
+
+  // array records
+  if (Array.isArray(preferred)) {
+    return preferred
+        .filter(x => String(x?.genericId ?? x?.GenericID ?? "").trim() === key)
+        .map(x => String(x?.navNumber ?? x?.NAVNumber ?? x?.NAVNumber ?? "").trim())
+        .filter(Boolean);
+  }
+
+  return [];
+}
+
+function applySelectedOdooToRow(row) {
+  const gid = gidOfRow(row);
+  if (!gid) return;
+
+  const selectedId = store.getSelectedOdooId?.(gid);
+  if (!selectedId) return;
+
+  const opts = optionsForRow(row);
+  const picked = opts.find(o => String(o.id) === String(selectedId));
+  if (!picked) return;
+
+  // ✅ altijd invullen zodat het “vast” in de row staat
+  row.stock = picked.stock ?? "";
+  row.description = picked.description ?? row.description ?? "";
+}
+
+
+/* =========================
+   Confirm layers -> load rows
+   + reload preferred nav parts (multi)
+   + enrich with Odoo name/desc so dropdown shows "nr - name"
+   + ✅ ALSO: fill row.stock + row.description immediately after load
+========================= */
+async function confirmLayers() {
+  if (!file.value || !pickedLayers.value?.length) return;
+
+  loadingRows.value = true;
+  error.value = "";
+
+  try {
+    // 1) rows ophalen
+    const fd = new FormData();
+    fd.append("file", file.value);
+    pickedLayers.value.forEach((l) => fd.append("layers", l.folder));
+
+    const res = await fetch(URL_ROWS_MULTI, { method: "POST", body: fd });
+    const data = await res.json();
+
+    const raw = Array.isArray(data.rows) ? data.rows : [];
+
+    const mapped = raw.map((r, i) => {
+      const gid = gidOfRow(r);
+      const key =
+          r?.key && String(r.key).trim()
+              ? String(r.key).trim()
+              : `${r?.layer ?? "layer?"}::${r?.partName ?? "part?"}::${gid || i}`;
+
+      return {
+        ...r,
+        genericId: gid || null,
+        key,
+        layer: r.layer ?? pickedLayers.value[0]?.folder ?? null,
+      };
+    });
+
+    store.setRows(mapped);
+
+    // 2) ✅ alleen de GenericID's die in deze upload zitten
+    const gids = [...new Set(mapped.map(gidOfRow).filter(Boolean))];
+
+    console.log("[confirmLayers] gids count:", gids.length);
+    console.log("[confirmLayers] sample gids:", gids.slice(0, 5));
+
+    if (!gids.length) {
+      // Dan toont je UI ook "geen GenericID -> kan niet koppelen"
+      showLayerModal.value = false;
+      return;
+    }
+
+    // 3) ✅ haal ALLE preferred links voor deze gids (meerdere per gid)
+    const links = await fetchPreferredNavPartsFor(gids);
+    // links verwacht: [{genericId, navNumber, navName, navDescription, price, stock}, ...]
+
+    console.log(
+        "[confirmLayers] links type:",
+        Array.isArray(links) ? "array" : typeof links
+    );
+    console.log(
+        "[confirmLayers] links sample:",
+        Array.isArray(links) ? links.slice(0, 5) : links
+    );
+
+    // 4) groeperen per gid
+    const byGid = new Map();
+
+    for (const x of Array.isArray(links) ? links : []) {
+      const gid = String(x?.genericId ?? "").trim();
+      const nav = String(x?.navNumber ?? "").trim();
+      if (!gid || !nav) continue;
+
+      if (!byGid.has(gid)) byGid.set(gid, []);
+      byGid.get(gid).push({
+        // ✅ dit zijn de velden waar normalizeOdooOpt() naar kijkt
+        default_code: nav,
+        name: String(x?.navName ?? "").trim(), // <-- alleen naam, geen "1640 -"
+        x_studio_extra_omschrijving: String(x?.navDescription ?? "").trim(),
+        // ✅ ook meenemen zodat stock/price NIET verdwijnen
+        qty_available: x?.stock ?? null,
+        list_price: x?.price ?? null,
+      });
+    }
+
+    // 5) ✅ in store zetten (dropdown) + selected zetten
+    for (const [gid, list] of byGid.entries()) {
+      // (optioneel) als je store een clear heeft: voorkom ophoping/duplicaten
+      store.clearLinkedOdooForGenericId?.(gid);
+
+      // unique op default_code, volgorde behouden
+      const seen = new Set();
+      const unique = [];
+      for (const it of list) {
+        const k = String(it.default_code);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        unique.push(it);
+      }
+
+      // Stop opties in store
+      for (const it of unique) {
+        store.addLinkedOdooForGenericId?.(gid, it);
+      }
+
+      // Selecteer automatisch de meest recente (eerste)
+      const sel = store.getSelectedOdooId?.(gid);
+      if (!sel && unique.length) {
+        store.setSelectedOdooId?.(gid, String(unique[0].default_code));
+      }
+    }
+
+    // 6) ✅ BELANGRIJK: vul direct row.stock + row.description op basis van selected Odoo
+    //    zodat het meteen zichtbaar is bij het inladen (zonder eerst dropdown te wijzigen)
+    for (const row of mapped) {
+      const gid = gidOfRow(row);
+      if (!gid) continue;
+
+      const selectedId = store.getSelectedOdooId?.(gid);
+      if (!selectedId) continue;
+
+      const listRaw = store.getLinkedOdooForGenericId?.(gid) || [];
+      const picked = listRaw.find(
+          (p) => String(p?.default_code ?? p?.id ?? p?.code ?? "") === String(selectedId)
+      );
+
+      if (!picked) continue;
+
+      // ✅ “vast” zetten in de row zelf
+      row.stock =
+          picked?.qty_available ?? picked?.stock ?? row.stock ?? "";
+      row.description =
+          String(
+              picked?.x_studio_extra_omschrijving ??
+              picked?.description ??
+              row.description ??
+              ""
+          ).trim();
+    }
+
+    // force reactivity (zeker weten dat UI update)
+    store.setRows([...mapped]);
+
+    showLayerModal.value = false;
+  } catch (e) {
+    console.error("confirmLayers fout:", e);
+    error.value = e?.message || String(e);
+  } finally {
+    loadingRows.value = false;
+  }
+}
+
+
+
+
+
+
+/* =========================
+   Checkbox logic
+========================= */
+function parentToggle(row, field, checked) {
+  row[field] = checked;
+}
+function childToggle() {}
+
+
+
 </script>
 
 
 
 
+
+
+
 <style scoped>
+/* ---------- Card / Toolbar ---------- */
 .card {
   background: #fff;
   border-radius: 14px;
@@ -596,54 +945,154 @@ function childToggle(col) {
   color: #b91c1c;
   font-size: 13px;
 }
+.status-ok {
+  font-size: 13px;
+  color: #065f46;
+}
 
+/* ---------- Table layout ---------- */
 .table {
+  width: 100%;
   border: 1px solid #e5e7eb;
   border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
 }
+
 .row {
   display: grid;
   grid-template-columns: 2fr 2fr 0.6fr 0.6fr 0.8fr 0.9fr 1.4fr 3fr 0.5fr 0.7fr 0.7fr 0.7fr;
+  align-items: center; /* ✅ alles netjes op 1 lijn */
 }
+
+.row--head {
+  background: #f3f4f6;
+  font-weight: 700;
+  border-bottom: 1px solid #e5e7eb;
+}
+
 .cell {
   padding: 10px;
   border-right: 1px solid #e5e7eb;
   border-bottom: 1px solid #e5e7eb;
   background: #fff;
+  min-width: 0; /* ✅ nodig voor ellipsis in grid */
 }
-.row--head {
-  background: #f3f4f6;
-  font-weight: bold;
+
+.row .cell:last-child {
+  border-right: none;
 }
+
 .body-scroll {
   max-height: 55vh;
   overflow: auto;
 }
 
-/* Alleen de geselecteerde rij highlighten */
-.parts-row-selected .cell {
-  background: #fff7e6;
+/* Hover + selected */
+.row:not(.row--head):hover .cell {
+  background: #fafbff;
 }
 
-input {
-  width: 100%;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-  padding: 6px;
+.parts-row-selected .cell {
+  background: #fff7e6 !important;
 }
+
+/* ---------- Uniform controls (input/select/button) ---------- */
+/* ✅ alles dezelfde hoogte + padding */
+.cell input,
+.cell select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d8dbe6;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 34px;
+  box-sizing: border-box;
+  outline: none;
+
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis; /* ✅ lange tekst -> ... */
+}
+
+/* readonly */
+.cell input[readonly] {
+  background: #f9fafb;
+  cursor: default;
+}
+.cell input[readonly]:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* select consistent look */
+.cell select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+
+  /* ✅ nette dropdown arrow */
+  background-image:
+      linear-gradient(45deg, transparent 50%, #6b7280 50%),
+      linear-gradient(135deg, #6b7280 50%, transparent 50%);
+  background-position:
+      calc(100% - 16px) 14px,
+      calc(100% - 11px) 14px;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.cell select:disabled {
+  background: #f1f3f8;
+  color: #6b7280;
+  cursor: not-allowed;
+}
+
+/* focus state */
+.cell input:focus,
+.cell select:focus {
+  border-color: #6aa6ff;
+  box-shadow: 0 0 0 3px rgba(106, 166, 255, 0.25);
+}
+
+/* checkboxes blijven klein en gecentreerd */
+.cell input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+/* Buttons */
 .btn {
   padding: 8px 12px;
-  border: 1px solid #ddd;
+  border: 1px solid #d8dbe6;
   border-radius: 10px;
   background: #fff;
   cursor: pointer;
+  font-size: 14px;
+}
+.btn:hover {
+  background: #f9fafb;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .btn--primary {
   background: #111827;
   border-color: #111827;
   color: white;
 }
+.btn--primary:hover {
+  background: #0b1220;
+}
 
+/* ---------- Modal ---------- */
 .backdrop {
   position: fixed;
   inset: 0;
@@ -653,11 +1102,13 @@ input {
   align-items: center;
   z-index: 40;
 }
+
 .modal {
   background: white;
   padding: 16px;
   border-radius: 14px;
   width: 900px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 
 .cols {
@@ -665,26 +1116,30 @@ input {
   grid-template-columns: 1fr 1fr 1fr;
   gap: 12px;
 }
+
 .list {
-  border: 1px solid #ddd;
+  border: 1px solid #d8dbe6;
   border-radius: 10px;
   max-height: 250px;
   overflow: auto;
-  padding: 4px;
+  padding: 6px;
+  background: #fff;
 }
 
 .list__item {
   padding: 6px 10px;
   margin: 4px;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 8px;
   display: inline-block;
   background: white;
   border: 1px solid #e5e7eb;
   width: auto;
   white-space: nowrap;
 }
-
+.list__item:hover {
+  background: #f9fafb;
+}
 .list__item.is-active {
   background: #e0f2fe;
   border-color: #0284c7;
@@ -696,4 +1151,12 @@ input {
   gap: 10px;
   margin-top: 12px;
 }
+
+/* Hint onder dropdown */
+.hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #6b7280;
+}
 </style>
+

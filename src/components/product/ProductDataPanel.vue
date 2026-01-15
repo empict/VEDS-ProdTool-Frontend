@@ -29,7 +29,13 @@
           <div class="row">
             <input v-model.number="local.pcbs" type="number" min="1" placeholder="1" />
             <button type="button" class="btn" @click="triggerImport">Import BOM</button>
-            <input ref="fileEl" type="file" accept=".csv,.xls,.xlsx,.json" class="hidden" @change="onImport" />
+            <input
+                ref="fileEl"
+                type="file"
+                accept=".csv,.xls,.xlsx,.json"
+                class="hidden"
+                @change="onImport"
+            />
           </div>
         </label>
       </div>
@@ -62,22 +68,79 @@
 </template>
 
 <script setup>
-import { reactive, watch, ref } from 'vue'
+import { reactive, watch, ref } from "vue";
 
-const props = defineProps({ modelValue: { type: Object, required: true } })
-const emit = defineEmits(['update:modelValue', 'import-bom'])
+const props = defineProps({
+  modelValue: { type: Object, required: true },
+});
+const emit = defineEmits(["update:modelValue", "import-bom"]);
 
-const local = reactive({ ...props.modelValue })
-watch(local, val => emit('update:modelValue', { ...val }), { deep: true })
-watch(() => props.modelValue, v => Object.assign(local, v), { deep: true })
+/**
+ * ✅ Local state die je mag editten
+ * ✅ Guard om “recursive updates exceeded” te voorkomen
+ */
+const local = reactive({
+  name: "",
+  number: "",
+  revision: "",
+  company: "",
+  pcbs: 1,
+  designer: "",
+  status: "Draft",
+});
 
-const fileEl = ref(null)
-function triggerImport() { fileEl.value?.click() }
+let syncingFromProps = false;
+
+// Props -> local
+watch(
+    () => props.modelValue,
+    (v) => {
+      syncingFromProps = true;
+      Object.assign(local, {
+        name: v?.name ?? "",
+        number: v?.number ?? "",
+        revision: v?.revision ?? "",
+        company: v?.company ?? "",
+        pcbs: Number(v?.pcbs ?? 1) || 1,
+        designer: v?.designer ?? "",
+        status: v?.status ?? "Draft",
+      });
+      // microtask: daarna weer edits toestaan
+      Promise.resolve().then(() => (syncingFromProps = false));
+    },
+    { immediate: true, deep: true }
+);
+
+// local -> emit update (maar niet tijdens sync van props)
+watch(
+    local,
+    () => {
+      if (syncingFromProps) return;
+
+      emit("update:modelValue", {
+        ...local,
+        pcbs: Number(local.pcbs) || 1,
+      });
+    },
+    { deep: true }
+);
+
+/* BOM import */
+const fileEl = ref(null);
+
+function triggerImport() {
+  fileEl.value?.click();
+}
+
 function onImport(e) {
-  const file = e.target.files?.[0]
-  if (file) emit('import-bom', file)
+  const file = e.target.files?.[0] ?? null;
+  if (file) emit("import-bom", file);
+
+  // ✅ reset zodat dezelfde file opnieuw gekozen kan worden
+  e.target.value = "";
 }
 </script>
+
 
 <style scoped>
 .card {

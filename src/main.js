@@ -1,7 +1,20 @@
-import { createApp } from 'vue'
-import { createPinia } from 'pinia'
-import router from './router'
-import App from './App.vue'
-import './style.css'
+import { createApp } from "vue";
+import { createPinia } from "pinia";
+import router from "./router";
+import App from "./App.vue";
+import "./style.css";
 
-createApp(App).use(createPinia()).use(router).mount('#app')
+import { usePartsStore } from "@/stores/partsStore";
+
+const app = createApp(App);
+const pinia = createPinia();
+
+app.use(pinia);
+app.use(router);
+app.mount("#app");
+
+// 🔧 debug
+if (import.meta.env.DEV) {
+    window.__pinia = pinia;
+    window.__partsStore = usePartsStore(pinia);
+}

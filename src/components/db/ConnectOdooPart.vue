@@ -1,8 +1,7 @@
 <template>
   <section class="connect-card">
     <div class="grid">
-
-      <!-- LEFT: gekoppelde Odoo parts -->
+      <!-- LEFT: linked parts for selected genericId -->
       <div class="panel">
         <div class="panel-head">
           <h3>Connect to ODOO part</h3>
@@ -16,7 +15,7 @@
         <div class="table">
           <div class="thead left">
             <div>ODOO name</div>
-            <div>ODOO part</div>
+            <div>ODOO description</div>
             <div>Price</div>
             <div>Stock</div>
             <div>Default</div>
@@ -24,47 +23,40 @@
 
           <div
               v-for="(p, i) in linked"
-              :key="p.id || p.code || i"
+              :key="p.id || i"
               class="tr left"
               :class="{ selected: selectedLeft === i }"
               @click="selectedLeft = i"
           >
             <div class="td">{{ p.name }}</div>
-            <div class="td mono">{{ p.code ?? p.id }}</div>
+            <div class="td">{{ p.description }}</div>
             <div class="td td-center">{{ fmtPrice(p.price) }}</div>
-            <div class="td td-center">{{ p.stock }}</div>
+            <div class="td td-center">{{ p.stock ?? "" }}</div>
             <div class="td td-center">
               <input
                   type="radio"
                   name="defaultPart"
-                  :checked="p.isDefault === true"
-                  @change="setDefault(i)"
+                  :checked="isDefault(p)"
+                  @change="setDefault(p)"
               />
             </div>
           </div>
 
-          <div v-if="!linked.length" class="empty">
-            No linked ODOO parts yet.
-          </div>
+          <div v-if="!linked.length" class="empty">No linked ODOO parts yet.</div>
         </div>
       </div>
 
-      <!-- MIDDEN: pijlen -->
+      <!-- ARROWS -->
       <div class="arrows">
         <button class="btn" :disabled="selectedRight === null" @click="addSelected">←</button>
         <button class="btn" :disabled="selectedLeft === null" @click="removeSelected">→</button>
       </div>
 
-      <!-- RIGHT: search + results -->
+      <!-- RIGHT: SEARCH RESULTS -->
       <div class="panel">
         <div class="panel-head right">
           <div class="find">
-            <input
-                class="input"
-                v-model="q"
-                placeholder="Search ODOO…"
-                @keyup.enter="doSearch"
-            />
+            <input class="input" v-model="q" placeholder="Search ODOO…" @keyup.enter="doSearch" />
             <button class="btn" @click="doSearch">Find</button>
           </div>
 
@@ -79,11 +71,13 @@
             <div>ODOO NR</div>
             <div>ODOO Name</div>
             <div>ODOO Description</div>
+            <div>Price</div>
+            <div>Stock</div>
           </div>
 
           <div
               v-for="(r, i) in results"
-              :key="r.id || r.code || i"
+              :key="r.code || r.id || i"
               class="tr right"
               :class="{ selected: selectedRight === i }"
               @click="selectedRight = i"
@@ -92,153 +86,240 @@
             <div class="td mono">{{ r.code ?? r.id }}</div>
             <div class="td">{{ r.name }}</div>
             <div class="td">{{ r.description }}</div>
+            <div class="td td-center">{{ fmtPrice(r.price) }}</div>
+            <div class="td td-center">{{ r.stock ?? "" }}</div>
           </div>
 
-          <div v-if="!results.length" class="empty">
-            No results.
-          </div>
+          <div v-if="!results.length" class="empty">No results.</div>
         </div>
       </div>
-
     </div>
   </section>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from "vue";
+import { usePartsStore } from "@/stores/partsStore";
+
+const store = usePartsStore();
+store.exposeToWindow?.();
 
 const props = defineProps({
-  modelValue: { type: Array, default: () => [] },
-  allParts:   { type: Array, default: () => [] }
-})
+  allParts: { type: Array, default: () => [] }, // search results from page
+});
+const emit = defineEmits(["search"]);
 
-const emit = defineEmits(['update:modelValue', 'search'])
+const selectedLeft = ref(null);
+const selectedRight = ref(null);
+const q = ref("");
+const includeDesc = ref(false);
+const productSpecific = ref(false);
+const results = ref([]);
 
-/* LINKED LIST (links) */
-const linked = ref([...props.modelValue])
+// geselecteerde genericId
+const genericId = computed(() => store.selectedDbPart?.genericId ?? null);
 
-// als parent modelValue verandert -> linked updaten
-watch(
-    () => props.modelValue,
-    v => { linked.value = [...(v || [])] }
-)
+// linked lijst per selected genericId
+const linked = computed(() => store.getLinkedOdooForGenericId(genericId.value));
 
-// let op: GEEN deep watch hier, anders krijg je recursive updates
-watch(
-    linked,
-    v => emit('update:modelValue', v),
-    { deep: false }
-)
+// default selectie (optioneel)
+const selectedDefaultId = computed(() => store.getSelectedOdooId(genericId.value));
 
-/* UI STATE */
-const selectedLeft  = ref(null)
-const selectedRight = ref(null)
+function isDefault(p) {
+  if (!p?.id) return false;
+  return String(p.id) === String(selectedDefaultId.value);
+}
 
-const q             = ref('')
-const includeDesc   = ref(false)
-const productSpecific = ref(false)
+function setDefault(p) {
+  if (!genericId.value || !p?.id) return;
+  store.setSelectedOdooId(genericId.value, p.id);
+  // later kun je hier desnoods een backend call aan hangen
+}
 
-/* SEARCH RESULTS (rechts) */
-const results = ref([])
-
-// elke keer dat parent nieuwe allParts geeft -> results updaten
 watch(
     () => props.allParts,
     (newVal) => {
-      results.value = [...(newVal || [])]
-      selectedRight.value = results.value.length ? 0 : null
+      results.value = Array.isArray(newVal) ? [...newVal] : [];
+      selectedRight.value = results.value.length ? 0 : null;
     },
     { deep: true }
-)
+);
 
-/* SEARCH KNOP */
 function doSearch() {
-  emit('search', {
+  emit("search", {
     query: q.value,
     includeDesc: includeDesc.value,
-    productSpecific: productSpecific.value
-  })
+    productSpecific: productSpecific.value,
+  });
 }
 
-/* ← knop: resultaat toevoegen aan linked lijst */
-function addSelected() {
-  if (selectedRight.value === null) return
-  const item = results.value[selectedRight.value]
-  if (!item) return
+async function addSelected() {
+  if (!genericId.value) {
+    alert("Selecteer eerst een component in de DB Parts Table (met GenericID).");
+    return;
+  }
+  if (selectedRight.value === null) return;
 
-  // voorkom dubbele entries op id
-  if (!linked.value.some(p => p.id === item.id)) {
-    linked.value.push({
-      id: item.id,
-      code: item.code,
-      name: item.name,
-      description: item.description,
-      price: item.price,   // ✅ prijs meenemen
-      stock: item.stock,   // ✅ stock meenemen
-      isDefault: linked.value.length === 0
-    })
+  const item = results.value[selectedRight.value];
+  if (!item) return;
+
+  // ✅ normaliseer zodat price/stock zeker meegaan
+  const normalizedItem = {
+    id: item.id ?? item.code ?? item.navNumber ?? item.number, // probeer meerdere velden
+    name: item.name ?? "",
+    description: item.description ?? "",
+    price: item.price ?? null,
+    stock: item.stock ?? null,
+  };
+
+  // ✅ voeg toe aan lijst (niet overschrijven)
+  const normalized = store.addLinkedOdooForGenericId(genericId.value, normalizedItem);
+  if (!normalized) return;
+
+  // ✅ opslaan in DB: PreferredNAVPart (meerdere rijen toegestaan)
+  // Let op: je backend endpoint slaat nu alleen navNumber op.
+  // Wil je price/stock ook in DB, dan moeten we die kolommen/DTO ook uitbreiden.
+  try {
+    const res = await fetch("http://localhost:8155/api/koppel-db/preferred-nav-part", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        genericId: String(genericId.value),
+        navNumber: String(normalized.id),
+        changedBy: "erwin",
+        // Optioneel alvast meesturen (kan backend negeren als het niet bestaat)
+        price: normalized.price,
+        stock: normalized.stock,
+      }),
+    });
+
+    if (!res.ok) {
+      console.error("Opslaan preferred-nav-part faalde:", res.status, await res.text());
+    }
+  } catch (e) {
+    console.error("Opslaan preferred-nav-part mislukt:", e);
   }
 }
 
-/* → knop: gekoppelde entry verwijderen */
-function removeSelected() {
-  if (selectedLeft.value === null) return
-  linked.value.splice(selectedLeft.value, 1)
-  selectedLeft.value = null
+async function removeSelected() {
+  if (selectedLeft.value === null) return;
+
+  const item = linked.value[selectedLeft.value];
+  if (!genericId.value || !item?.id) return;
+
+  // 1) Eerst uit DB verwijderen
+  try {
+    const res = await fetch("http://localhost:8155/api/koppel-db/preferred-nav-part", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        genericId: String(genericId.value),
+        navNumber: String(item.id),
+        productSpecific: productSpecific.value,
+      }),
+    });
+
+    // backend geeft { ok: true, deleted: N } terug
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok || !data?.ok) {
+      console.error("Delete preferred-nav-part faalde:", res.status, data);
+      alert("Verwijderen uit database is mislukt.");
+      return;
+    }
+  } catch (e) {
+    console.error("Delete preferred-nav-part error:", e);
+    alert("Verwijderen uit database is mislukt.");
+    return;
+  }
+
+  // 2) Daarna uit store/UI halen
+  store.removeLinkedOdooForGenericId(genericId.value, item.id);
+  selectedLeft.value = null;
 }
 
-/* default radio */
-function setDefault(i) {
-  linked.value = linked.value.map((p, idx) => ({
-    ...p,
-    isDefault: idx === i
-  }))
-}
 
-/* prijs formatter */
 function fmtPrice(v) {
-  if (v == null || v === '') return ''
-  const n = Number(v)
-  return Number.isNaN(n) ? v : n.toFixed(2)
+  if (v == null || v === "") return "";
+  const n = Number(v);
+  return Number.isNaN(n) ? String(v) : n.toFixed(2);
 }
 </script>
 
 <style scoped>
-/* exact jouw originele styling */
-.connect-card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:14px; }
-.grid { display:grid; grid-template-columns: 1fr 56px 1fr; gap:14px; align-items: stretch; }
+.connect-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 14px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 56px 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
 
-.panel { display:flex; flex-direction:column; gap:10px; }
-.panel-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.panel-head h3 { margin:0; font-size:18px; font-weight:700; }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-head h3 { margin: 0; font-size: 18px; font-weight: 700; }
 
-.inline { display:inline-flex; align-items:center; gap:8px; font-weight:500; }
+.inline { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 
-.find { display:flex; gap:8px; align-items:center; }
-.input { height:36px; padding:0 10px; border:1px solid #d1d5db; border-radius:8px; background:#f9fafb; min-width:0; }
-.btn { height:36px; padding:0 12px; border:1px solid #e5e7eb; border-radius:8px; background:#fff; cursor:pointer; }
-.btn:disabled{ opacity:.5; cursor:not-allowed; }
+.find { display: flex; gap: 8px; align-items: center; }
+.input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #f9fafb;
+  min-width: 0;
+}
+.btn {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.arrows { display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center; }
-.arrows .btn { width:42px; height:36px; }
+.arrows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+}
+.arrows .btn { width: 42px; height: 36px; }
 
-.table { border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#f9fafb; }
-.thead, .tr { display:grid; grid-template-columns: subgrid; }
-.left  { grid-template-columns: 1.2fr 1fr .7fr .7fr .7fr; }
-.right { grid-template-columns: .9fr 1.1fr 1.6fr; }
+.table {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f9fafb;
+}
+.thead, .tr { display: grid; grid-template-columns: subgrid; }
+.left { grid-template-columns: 1.1fr 1.6fr 0.7fr 0.7fr 0.7fr; }
+/* ✅ uitgebreid met Price + Stock rechts */
+.right { grid-template-columns: 0.9fr 1.1fr 1.6fr 0.7fr 0.7fr; }
 
-.thead { background:#f3f4f6; font-weight:700; }
-.thead > div, .td { padding:10px 12px; }
-.tr { background:#fff; border-top:1px solid #eef0f2; cursor:pointer; }
-.tr.selected { background:#eef2ff; }
+.thead { background: #f3f4f6; font-weight: 700; }
+.thead > div, .td { padding: 10px 12px; }
 
-.td-center { text-align:center; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+.tr { background: #fff; border-top: 1px solid #eef0f2; cursor: pointer; }
+.tr.selected { background: #eef2ff; }
 
-.empty { padding:14px; color:#6b7280; background:#fff; }
+.td-center { text-align: center; }
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
 
-@media (max-width:1100px){
+.empty { padding: 14px; color: #6b7280; background: #fff; }
+
+@media (max-width: 1100px) {
   .grid { grid-template-columns: 1fr; }
-  .arrows { flex-direction:row; justify-content:flex-start; }
+  .arrows { flex-direction: row; justify-content: flex-start; }
 }
 </style>
